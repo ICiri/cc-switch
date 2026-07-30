@@ -1,0 +1,67 @@
+name: Build Windows x64 Portable
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.3
+          run_install: false
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build portable executable
+        shell: pwsh
+        run: pnpm tauri build --no-bundle
+
+      - name: Package portable archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exeCandidates = @(
+            'src-tauri/target/release/cc-switch.exe',
+            'src-tauri/target/x86_64-pc-windows-msvc/release/cc-switch.exe'
+          )
+          $exePath = $exeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($null -eq $exePath) {
+            throw 'Portable x64 executable not found'
+          }
+
+          $portableDir = 'release-assets/CC-Switch-PR-5878-Portable'
+          New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+          Copy-Item $exePath (Join-Path $portableDir 'cc-switch.exe')
+          @(
+            '# CC Switch portable build marker',
+            'portable=true'
+          ) | Set-Content -Path (Join-Path $portableDir 'portable.ini') -Encoding UTF8
+          Compress-Archive -Path "$portableDir/*" -DestinationPath 'release-assets/CC-Switch-PR-5878-Windows-x64-Portable.zip' -Force
+
+      - name: Upload portable archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: CC-Switch-PR-5878-Windows-x64-Portable
+          path: release-assets/CC-Switch-PR-5878-Windows-x64-Portable.zip
+          if-no-files-found: error
+          retention-days: 14
